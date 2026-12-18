@@ -240,10 +240,9 @@ class _HealthProfileFormScreenState
                     Expanded(
                       child: Text(
                         'Analisis khusus kondisi saat ini mencakup diabetes, '
-                        'hipertensi, dan kolesterol tinggi. Pilihan lainnya '
-                        'tetap disimpan di profil Anda, tetapi NutriScan '
-                        'belum menyediakan analisis khusus untuk kondisi '
-                        'tersebut. Informasi Anda hanya disimpan di '
+                        'hipertensi, kolesterol tinggi, dan obesitas. Untuk '
+                        'kondisi lainnya, NutriScan belum menyediakan '
+                        'analisis khusus. Informasi Anda hanya disimpan di '
                         'perangkat ini.',
                         style: textTheme.bodyMedium
                             ?.copyWith(color: AppColors.primaryDark),
@@ -281,6 +280,7 @@ IconData _iconFor(HealthCondition condition) {
     HealthCondition.diabetes => Icons.bloodtype_rounded,
     HealthCondition.hypertension => Icons.monitor_heart_rounded,
     HealthCondition.highCholesterol => Icons.water_drop_rounded,
+    HealthCondition.obesity => Icons.monitor_weight_outlined,
     HealthCondition.other => Icons.more_horiz_rounded,
   };
 }

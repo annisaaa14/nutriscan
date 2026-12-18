@@ -7,12 +7,9 @@ import 'package:nutriscan/features/scan/domain/services/nutrition_analyzer.dart'
 
 /// Rule-based analysis, written in Indonesian.
 ///
-/// - Diabetes: hand-written rules shaped like a decision tree. They stand in
-///   for the future trained Decision Tree model, and their thresholds are NOT
-///   clinically validated. Results flag [AnalysisOutcome.usesRuleBasedDiabetes].
-/// - Hypertension (sodium) and high cholesterol (saturated fat): UK Food
-///   Standards Agency per-100 g "low/high" label thresholds, plus the WHO
-///   guidance of under 2,000 mg sodium per day for adults.
+/// - Condition-specific criteria are transparent application rules, not an
+///   AI prediction or a clinical diagnosis.
+/// - Hypertension (sodium) and saturated fat use UK FSA per-100 g thresholds.
 /// - No condition: the same label thresholds as a general check.
 /// - "Other": no analysis; the result says so.
 class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
@@ -29,10 +26,18 @@ class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
   // WHO adult guidance.
   static const double _dailySodiumMg = 2000;
 
-  // Diabetes rules (not clinically validated).
+  // Per-serving sugar criteria used for the obesity profile.
+  static const double _sugarAttentionServingG = 5;
+  static const double _sugarLimitServingG = 10;
+
+  // Additional carbohydrate and energy guidance (not clinical cutoffs).
   static const double _carbHigh100G = 50;
   static const double _carbServingG = 45;
   static const double _energyServingKcal = 400;
+  static const double _fatAttentionServingG = 10;
+  static const double _fatLimitServingG = 20;
+  static const double _obesityEnergyAttentionKcal = 200;
+  static const double _obesityEnergyLimitKcal = 400;
 
   String _n(double v) => NumberFormatter.decimal(v);
 
@@ -78,18 +83,21 @@ class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
       final c = profile.conditions;
       if (c.contains(HealthCondition.diabetes)) {
         final s = _diabetes(nutrition, serving, factor, findings);
+        statuses.add(s ?? AnalysisStatus.notAnalyzed);
         if (s != null) {
-          statuses.add(s);
           usesRuleBasedDiabetes = true;
         }
       }
       if (c.contains(HealthCondition.hypertension)) {
         final s = _hypertension(nutrition, serving, factor, findings);
-        if (s != null) statuses.add(s);
+        statuses.add(s ?? AnalysisStatus.notAnalyzed);
       }
       if (c.contains(HealthCondition.highCholesterol)) {
         final s = _cholesterol(nutrition, serving, factor, findings);
-        if (s != null) statuses.add(s);
+        statuses.add(s ?? AnalysisStatus.notAnalyzed);
+      }
+      if (c.contains(HealthCondition.obesity)) {
+        statuses.addAll(_obesity(nutrition, serving, findings));
       }
       if (c.contains(HealthCondition.other)) {
         final note = profile.otherConditionNote.trim();
@@ -101,6 +109,7 @@ class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
               'Anda.',
           level: FindingLevel.info,
         ));
+        statuses.add(AnalysisStatus.notAnalyzed);
       }
     }
 
@@ -245,7 +254,8 @@ class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
       level: level,
       detail: level == FindingLevel.ok
           ? 'Kandungan natrium tergolong rendah: ${_n(sodium)} mg per sajian '
-              '${_n(serving)} g (${_n(per100)} mg per 100 g).'
+              '${_n(serving)} g (${_n(per100)} mg per 100 g; kriteria rendah '
+              'sampai 120 mg dan tinggi di atas 600 mg per 100 g).'
           : 'Kandungan natrium pada produk ini perlu diperhatikan karena '
               'asupan natrium yang berlebihan dapat memengaruhi tekanan '
               'darah. Satu sajian mengandung ${_n(sodium)} mg natrium '
@@ -264,37 +274,115 @@ class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
     List<AnalysisFinding> out,
   ) {
     final sat = n.saturatedFatG;
-    out.add(const AnalysisFinding(
-      title: 'Lemak Trans (Kolesterol tinggi)',
-      detail: 'NutriScan belum membaca kandungan lemak trans sehingga tidak '
-          'termasuk dalam analisis ini.',
-      level: FindingLevel.info,
-    ));
-    if (sat == null) {
+    final statuses = <AnalysisStatus>[];
+    final totalFat = n.totalFatG;
+    if (totalFat == null) {
+      statuses.add(AnalysisStatus.notAnalyzed);
       out.add(const AnalysisFinding(
-        title: 'Analisis kolesterol tinggi tidak tersedia',
-        detail: 'Nilai lemak jenuh tidak tersedia sehingga analisis terkait '
-            'kolesterol belum dapat dilakukan.',
+        title: 'Lemak total (Kolesterol tinggi)',
+        detail: 'Nilai lemak total per sajian tidak tersedia.',
         level: FindingLevel.info,
       ));
-      return null;
+    } else {
+      final level = _servingLevel(totalFat, _fatAttentionServingG,
+          _fatLimitServingG);
+      statuses.add(_statusOf(level));
+      out.add(AnalysisFinding(
+        title: 'Lemak total (Kolesterol tinggi)',
+        level: level,
+        detail: '${_n(totalFat)} g lemak total per sajian (kriteria aplikasi '
+            'perhatian 10 g; dibatasi di atas 20 g). '
+            '${_advice(level, 'Perhatikan jumlah lemak total dalam satu sajian.')}',
+      ));
     }
-    final per100 = sat * factor;
-    final level = _level(per100, _satFatLowG, _satFatHighG);
-
-    out.add(AnalysisFinding(
-      title: 'Lemak Jenuh (Kolesterol tinggi)',
-      level: level,
-      detail: level == FindingLevel.ok
-          ? 'Kandungan lemak jenuh tergolong rendah: ${_n(sat)} g per sajian '
-              '${_n(serving)} g (${_n(per100)} g per 100 g).'
-          : 'Kandungan lemak jenuh pada produk ini perlu diperhatikan karena '
-              'asupan lemak jenuh yang berlebihan dapat meningkatkan kadar '
-              'kolesterol LDL. Satu sajian mengandung ${_n(sat)} g lemak '
-              'jenuh (${_n(per100)} g per 100 g).',
+    if (sat == null) {
+      statuses.add(AnalysisStatus.notAnalyzed);
+      out.add(const AnalysisFinding(
+        title: 'Lemak jenuh (Kolesterol tinggi)',
+        detail: 'Nilai lemak jenuh per sajian tidak tersedia.',
+        level: FindingLevel.info,
+      ));
+    } else {
+      final per100 = sat * factor;
+      final level = _level(per100, _satFatLowG, _satFatHighG);
+      statuses.add(_statusOf(level));
+      out.add(AnalysisFinding(
+        title: 'Lemak jenuh (Kolesterol tinggi)',
+        level: level,
+        detail: '${_n(sat)} g lemak jenuh per sajian (${_n(per100)} g per '
+            '100 g; kriteria rendah sampai 1,5 g dan tinggi di atas 5 g per '
+            '100 g). ${_advice(level, 'Batasi porsi bila kandungan lemak jenuh tinggi.')}',
+      ));
+    }
+    out.add(const AnalysisFinding(
+      title: 'Kolesterol',
+      detail: 'Data kolesterol tidak tersedia pada hasil scan ini sehingga '
+          'tidak dapat dinilai.',
+      level: FindingLevel.info,
     ));
-    return _statusOf(level);
+    statuses.add(AnalysisStatus.notAnalyzed);
+    return statuses.isEmpty ? null : _worst(statuses);
   }
+
+  List<AnalysisStatus> _obesity(
+    NutritionFacts n,
+    double serving,
+    List<AnalysisFinding> out,
+  ) {
+    final statuses = <AnalysisStatus>[];
+    void add(String title, double? value, String unit, double attention,
+        double limit) {
+      if (value == null) {
+        statuses.add(AnalysisStatus.notAnalyzed);
+        out.add(AnalysisFinding(
+          title: '$title (Obesitas)',
+          detail: 'Nilai $title per sajian tidak tersedia sehingga belum '
+              'dapat dinilai.',
+          level: FindingLevel.info,
+        ));
+        return;
+      }
+      final level = _servingLevel(value, attention, limit);
+      statuses.add(_statusOf(level));
+      out.add(AnalysisFinding(
+        title: '$title (Obesitas)',
+        level: level,
+        detail: '${_n(value)} $unit per sajian (${_n(serving)} g; '
+            'kriteria aplikasi: di bawah $attention $unit relatif rendah, '
+            '$attention sampai $limit $unit perlu diperhatikan, di atas '
+            '$limit $unit sebaiknya dibatasi). '
+            '${_advice(level, _obesityAdvice(title))}',
+      ));
+    }
+
+    add('Energi', n.energyKcal, 'kkal', _obesityEnergyAttentionKcal,
+        _obesityEnergyLimitKcal);
+    add('Gula', n.sugarG, 'g', _sugarAttentionServingG,
+        _sugarLimitServingG);
+    add('Lemak total', n.totalFatG, 'g', _fatAttentionServingG,
+        _fatLimitServingG);
+    return statuses;
+  }
+
+  FindingLevel _servingLevel(double value, double attention, double limit) {
+    if (value < attention) return FindingLevel.ok;
+    if (value <= limit) return FindingLevel.attention;
+    return FindingLevel.limit;
+  }
+
+  String _advice(FindingLevel level, String advice) => switch (level) {
+        FindingLevel.ok => 'Jumlahnya relatif rendah menurut kriteria aplikasi.',
+        FindingLevel.attention => advice,
+        FindingLevel.limit => '$advice Pertimbangkan membatasi porsi atau '
+            'memilih alternatif dengan kandungan lebih rendah.',
+        FindingLevel.info => 'Periksa informasi pada kemasan.',
+      };
+
+  String _obesityAdvice(String nutrient) => switch (nutrient) {
+        'Energi' => 'Perhatikan kontribusi energi sajian terhadap kebutuhan harian.',
+        'Gula' => 'Perhatikan porsi dan frekuensi konsumsi gula.',
+        _ => 'Perhatikan jumlah lemak dalam satu sajian.',
+      };
 
   // ---- No specific condition --------------------------------------------
 
@@ -370,7 +458,11 @@ class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
           AnalysisStatus.limit => 2,
           AnalysisStatus.notAnalyzed => -1,
         };
-    return statuses.reduce((a, b) => rank(b) > rank(a) ? b : a);
+    final strongest = statuses.reduce((a, b) => rank(b) > rank(a) ? b : a);
+    if (strongest != AnalysisStatus.suitable) return strongest;
+    return statuses.contains(AnalysisStatus.notAnalyzed)
+        ? AnalysisStatus.notAnalyzed
+        : strongest;
   }
 
   String _conclusion(AnalysisStatus status, List<AnalysisFinding> findings) {
@@ -384,7 +476,7 @@ class RuleBasedNutritionAnalyzer implements NutritionAnalyzer {
     switch (status) {
       case AnalysisStatus.suitable:
         return 'Berdasarkan kriteria nutrisi yang digunakan, produk ini '
-            'tergolong lebih sesuai untuk profil kesehatan Anda. Informasi '
+            'tergolong relatif sesuai untuk profil kesehatan Anda. Informasi '
             'ini bersifat umum dan bukan nasihat medis.';
       case AnalysisStatus.needsAttention:
         return 'Produk ini perlu diperhatikan untuk profil kesehatan Anda, '

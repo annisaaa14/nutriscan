@@ -12,6 +12,7 @@ enum HealthCondition {
   diabetes('Diabetes'),
   hypertension('Hipertensi'),
   highCholesterol('Kolesterol tinggi'),
+  obesity('Obesitas'),
   other('Lainnya');
 
   const HealthCondition(this.label);
@@ -43,7 +44,8 @@ class HealthProfile {
   bool get hasSupportedCondition =>
       conditions.contains(HealthCondition.diabetes) ||
       conditions.contains(HealthCondition.hypertension) ||
-      conditions.contains(HealthCondition.highCholesterol);
+      conditions.contains(HealthCondition.highCholesterol) ||
+      conditions.contains(HealthCondition.obesity);
 
   String get firstName {
     final trimmed = fullName.trim();

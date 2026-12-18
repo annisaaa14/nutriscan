@@ -27,7 +27,7 @@ class ScanResultView extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final color = statusColor(record.status);
     final title = record.status == AnalysisStatus.suitable
-        ? 'Lebih Sesuai berdasarkan kriteria nutrisi'
+        ? 'Relatif Sesuai berdasarkan kriteria nutrisi'
         : record.status.label;
     final path = record.imagePath;
 

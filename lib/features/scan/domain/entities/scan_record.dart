@@ -1,9 +1,9 @@
 import 'package:nutriscan/features/scan/domain/entities/nutrition_facts.dart';
 
 enum AnalysisStatus {
-  suitable('Lebih Sesuai'),
+  suitable('Relatif Sesuai'),
   needsAttention('Perlu Diperhatikan'),
-  limit('Perlu Dibatasi'),
+  limit('Sebaiknya Dibatasi'),
   notAnalyzed('Belum Dianalisis');
 
   const AnalysisStatus(this.label);
